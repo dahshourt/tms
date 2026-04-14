@@ -291,11 +291,12 @@ class IotTcsFlowService
     /**
      * Handle: IOT TCs Review QC  →  Update IOT TCs
      *
-     * This transitions from the QC review branch to Update IOT TCs status.
-     *  1. Complete the current QC review record (active → 2).
-     * 2. Complete the vendor review record if it's still active (active → 2).
-     * 3. Complete the IOT In progress record if it's still active (active → 2).
-     * 4. Create Update IOT TCs with active=1.
+     * When the CR status transitions to "Update IOT TCs":
+     *  1. Complete the IOT TCs Review QC record (active → 2).
+     *  2. Complete ALL other change_request_statuses rows for this CR that still
+     *     have active=1 (vendor review, IOT In Progress, or any other parallel
+     *     record) via a single generic sweep — ensuring no orphaned active rows remain.
+     *  3. Create Update IOT TCs with active=1.
      */
     private function handleQcToUpdateIotTransition(int $crId, array $statusData, array $context): string
     {
@@ -304,21 +305,10 @@ class IotTcsFlowService
         // 1. Complete the IOT TCs Review QC record
         $this->completeStatusRecord($crId, $this->reviewQcId);
 
-        // 2. Complete the vendor review record if it's still active
-        $vendorReviewActive = $this->isStatusActive($crId, $this->reviewSaId);
-        if ($vendorReviewActive) {
-            $this->completeStatusRecord($crId, $this->reviewSaId);
-            Log::info('IotTcsFlowService: Also completed vendor review (was still active)', ['cr_id' => $crId]);
-        }
+        // 2. Complete ALL other active=1 records on this CR (vendor review, IOT In Progress, etc.)
+        $this->completeAllOtherActiveStatuses($crId, $this->reviewQcId);
 
-        // 3. Complete the IOT In progress record if it's still active
-        $iotInProgressActive = $this->isStatusActive($crId, $this->iotInProgId);
-        if ($iotInProgressActive) {
-            $this->completeStatusRecord($crId, $this->iotInProgId);
-            Log::info('IotTcsFlowService: Also completed IOT In progress (was still active)', ['cr_id' => $crId]);
-        }
-
-        // 4. Create Update IOT TCs with active=1
+        // 3. Create Update IOT TCs with active=1
         $this->createStatusRecord($crId, $this->reviewQcId, $this->updateIotId, '1', $context);
 
         Log::info('IotTcsFlowService: QC branch → Update IOT TCs created (active=1)', ['cr_id' => $crId]);
@@ -329,11 +319,12 @@ class IotTcsFlowService
     /**
      * Handle: IOT TCs Review vendor  →  Update IOT TCs
      *
-     * This transitions from the vendor review branch to Update IOT TCs status.
-     *  1. Complete the current vendor review record (active → 2).
-     * 2. Complete the QC review record if it's still active (active → 2).
-     * 3. Complete the IOT In progress record if it's still active (active → 2).
-     * 4. Create Update IOT TCs with active=1.
+     * When the CR status transitions to "Update IOT TCs":
+     *  1. Complete the IOT TCs Review vendor record (active → 2).
+     *  2. Complete ALL other change_request_statuses rows for this CR that still
+     *     have active=1 (QC review, IOT In Progress, or any other parallel
+     *     record) via a single generic sweep — ensuring no orphaned active rows remain.
+     *  3. Create Update IOT TCs with active=1.
      */
     private function handleVendorToUpdateIotTransition(int $crId, array $statusData, array $context): string
     {
@@ -342,21 +333,10 @@ class IotTcsFlowService
         // 1. Complete the IOT TCs Review vendor record
         $this->completeStatusRecord($crId, $this->reviewSaId);
 
-        // 2. Complete the QC review record if it's still active
-        $qcReviewActive = $this->isStatusActive($crId, $this->reviewQcId);
-        if ($qcReviewActive) {
-            $this->completeStatusRecord($crId, $this->reviewQcId);
-            Log::info('IotTcsFlowService: Also completed QC review (was still active)', ['cr_id' => $crId]);
-        }
+        // 2. Complete ALL other active=1 records on this CR (QC review, IOT In Progress, etc.)
+        $this->completeAllOtherActiveStatuses($crId, $this->reviewSaId);
 
-        // 3. Complete the IOT In progress record if it's still active
-        $iotInProgressActive = $this->isStatusActive($crId, $this->iotInProgId);
-        if ($iotInProgressActive) {
-            $this->completeStatusRecord($crId, $this->iotInProgId);
-            Log::info('IotTcsFlowService: Also completed IOT In progress (was still active)', ['cr_id' => $crId]);
-        }
-
-        // 4. Create Update IOT TCs with active=1
+        // 3. Create Update IOT TCs with active=1
         $this->createStatusRecord($crId, $this->reviewSaId, $this->updateIotId, '1', $context);
 
         Log::info('IotTcsFlowService: Vendor branch → Update IOT TCs created (active=1)', ['cr_id' => $crId]);
@@ -384,6 +364,28 @@ class IotTcsFlowService
             'cr_id'     => $crId,
             'status_id' => $statusId,
             'updated'   => $updated,
+        ]);
+    }
+
+    /**
+     * Complete ALL change_request_statuses records for $crId where active=1,
+     * EXCEPT for the record already handled as $exceptStatusId.
+     *
+     * Used when transitioning to "Update IOT TCs" to guarantee no stale
+     * active=1 rows remain on the CR, regardless of which parallel branch
+     * initiated the transition or which other statuses may exist.
+     */
+    private function completeAllOtherActiveStatuses(int $crId, int $exceptStatusId): void
+    {
+        $updated = ChangeRequestStatus::where('cr_id', $crId)
+            ->where('active', '1')
+            ->where('new_status_id', '!=', $exceptStatusId)
+            ->update(['active' => '2']);
+
+        Log::info('IotTcsFlowService: completeAllOtherActiveStatuses', [
+            'cr_id'            => $crId,
+            'except_status_id' => $exceptStatusId,
+            'rows_updated'     => $updated,
         ]);
     }
 
