@@ -1,0 +1,26 @@
+// Fixed group display logic for search/loop.blade.php line 254
+@php
+    // Get the assigned group for this CR (priority 1: technical team)
+    $assignedGroup = null;
+    $techAssignment = App\Models\ChangeRequestTechnicalTeam::where('cr_id', $cr->id)->first();
+    if ($techAssignment) {
+        $assignedGroup = App\Models\Group::find($techAssignment->technical_team_id);
+    }
+    
+    // If no technical team, get from status group assignment (priority 2)
+    if (!$assignedGroup && $status) {
+        $groupAssignment = App\Models\GroupStatuses::where('status_id', $status->id)
+            ->where('type', 2) // VIEWBY
+            ->first();
+        if ($groupAssignment) {
+            $assignedGroup = App\Models\Group::find($groupAssignment->group_id);
+        }
+    }
+    
+    // Final fallback to user session group (priority 3)
+    if (!$assignedGroup) {
+        $assignedGroup = $user_group;
+    }
+@endphp
+
+{{ $assignedGroup->name ?? 'N/A' }}
